@@ -91,11 +91,6 @@ static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
   reset_dist(data->min_dist);
 
   std::cout << "cpu minimum" << std::endl;
-  std::cout << "\tinitial distances: ";
-  for (unsigned int i = 0; i < vertices; ++i) {
-        std::cout << "d[" << i << "]=" << data->min_dist[i] << " ";
-  }
-  std::cout << std::endl;
 
   auto cpu_start = std::chrono::steady_clock::now();
   // on cpu, using a sequential fixpoint algorithm.
@@ -112,7 +107,9 @@ static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
 
   std::cout << "\tminimum distances: ";
   for (size_t i = 0; i < vertices; ++i) {
+      if (!data->min_dist[i].is_top()) {
         std::cout << "d[" << i << "]=" << data->min_dist[i] << " ";
+      }
   }
   std::cout << std::endl;
   std::cout << "\titerations: " << data->iterations << std::endl;
@@ -141,11 +138,6 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
   std::cout << "gpu minimum on " << blocks <<  " blocks (max=" << maxBlocksPerSM  << "*" << nProc << "=" << maxBlocksPerSM * nProc << ")";
   std::cout << " with cooperative_groups";
   std::cout << " shared mem max=" << maxShmemSz/1024 << " kib" << std::endl;
-  std::cout << "\tinitial distances: ";
-  for (size_t i = 0; i < vertices; ++i) {
-        std::cout << "d[" << i << "]=" << data->min_dist[i] << " ";
-  }
-  std::cout << std::endl;
 
   dim3 dimBlock(TPB, 1, 1);
   dim3 dimGrid(blocks, 1, 1);  
@@ -163,7 +155,9 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
 
   std::cout << "\tminimum distances: ";
   for (size_t i = 0; i < vertices; ++i) {
+      if (!data->min_dist[i].is_top()) {
         std::cout << "d[" << i << "]=" << data->min_dist[i] << " ";
+      }
   }
   std::cout << std::endl;
   std::cout << "\titerations: " << data->iterations;
