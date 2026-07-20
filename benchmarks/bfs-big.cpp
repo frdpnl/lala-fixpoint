@@ -4,6 +4,7 @@
 #include <random>
 #include <iostream>
 #include <chrono>
+#include <source_location>
 #include "battery/vector.hpp"
 #include "battery/allocator.hpp"
 #include "battery/unique_ptr.hpp"
@@ -69,11 +70,12 @@ __global__ void compute_grid_min_d_dir(MinimumData* m_ptr) {
 
 static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, bool show) 
 {
+    const std::source_location& location = std::source_location::current();
+    cout << location.function_name() << endl;
+
     unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
     reset_dist(data->min_dist);
     data->iterations = 0;
-
-    cout << "cpu minimum" << endl;
 
     auto cpu_start = steady_clock::now();
     // on cpu, using a sequential fixpoint algorithm.
@@ -102,6 +104,9 @@ static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
 
 static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, int b, bool show) 
 {
+    const std::source_location& location = std::source_location::current();
+    cout << location.function_name() << endl;
+
     unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
     reset_dist(data->min_dist);
     data->iterations = 0;
@@ -118,7 +123,7 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
     cudaDeviceGetAttribute(&nProc, cudaDevAttrMultiProcessorCount, device);
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxBlocksPerSM, compute_grid_min_d_dir, TPB, 0);
     int blocks = std::min(b, maxBlocksPerSM * nProc);
-    cout << "gpu minimum on " << blocks <<  " blocks (max=" << maxBlocksPerSM  << "*" << nProc << "=" << maxBlocksPerSM * nProc << ")";
+    cout << "\t" << blocks <<  " blocks (max=" << maxBlocksPerSM  << "*" << nProc << "=" << maxBlocksPerSM * nProc << ")";
     cout << " with cooperative_groups";
     cout << " shared mem max=" << maxShmemSz/1024 << " kib" << endl;
 
@@ -154,7 +159,9 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
 
 static void ref_bfs(Graph g, solution *psol, bool show) 
 {
-    cout << "ref minimum" << endl;
+    const std::source_location& location = std::source_location::current();
+    cout << location.function_name() << endl;
+
     if (show) {
         cout << "\tgraph format: ";
         for (int i = 0; i < g->num_nodes; i++) {
