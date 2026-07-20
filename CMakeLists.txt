@@ -50,7 +50,7 @@ FetchContent_MakeAvailable(cuda_battery lala_interval)
 # Preparing the library
 
 add_library(lala_fixpoint INTERFACE)
-target_link_libraries(lala_fixpoint INTERFACE cuda_battery lala_interval)
+target_link_libraries(lala_fixpoint INTERFACE cuda_battery lala_interval )
 target_include_directories(lala_fixpoint INTERFACE include)
 
 # Benchmarking binaries
@@ -87,9 +87,14 @@ target_compile_options(bfs PRIVATE
     "$<$<AND:$<BOOL:${WITH_ASAN}>,$<COMPILE_LANGUAGE:CUDA>,$<CUDA_COMPILER_ID:NVIDIA>>:SHELL:--compiler-options -fsanitize=address>"
 )
 
-add_executable(bfs-big benchmarks/bfs-big.cpp)
+find_package(OpenMP COMPONENTS CXX REQUIRED)
+
+set(REFOBJS ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/ref_bfs.o)
+set_source_files_properties(${REFOBJS} PROPERTIES EXTERNAL_OBJECT true GENERATED true)
+
+add_executable(bfs-big ${REFOBJS} benchmarks/bfs-big.cpp benchmarks/graph.cpp)
 target_include_directories(bfs-big PRIVATE include)
-target_link_libraries(bfs-big PRIVATE cuda_battery lala_interval)
+target_link_libraries(bfs-big PRIVATE cuda_battery lala_interval OpenMP::OpenMP_CXX)
 target_compile_options(bfs-big PRIVATE
     "$<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CUDA_COMPILER_ID:NVIDIA>>:SHELL:--ptxas-options=-v>"
     "$<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CUDA_COMPILER_ID:NVIDIA>>:--keep$<$<BOOL:${TURBO_VERBOSE}>:;--verbose>>"
