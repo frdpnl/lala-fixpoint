@@ -4,7 +4,6 @@
 #include <random>
 #include <iostream>
 #include <chrono>
-#include <source_location>
 #include "battery/vector.hpp"
 #include "battery/allocator.hpp"
 #include "battery/unique_ptr.hpp"
@@ -33,15 +32,12 @@ struct solution
 
 void reference_bfs_top_down(Graph graph, solution* sol);
 
-
 struct MinimumData {
   int iterations;
   bt::vector<unsigned int, bt::managed_allocator> edge;  // each edge defined by pair of vertices: V2 V4 ...
   bt::vector<UB<unsigned int>, bt::managed_allocator> min_dist;  // minimum distances from i to sink
 
-  CUDA MinimumData(unsigned int vertices, unsigned int edges)
-  : edge(edges*2), min_dist(vertices)
-  {}
+  CUDA MinimumData(unsigned int vertices, unsigned int edges) : edge(edges*2), min_dist(vertices) {}
 };
 
 void reset_dist(auto& d) {
@@ -53,7 +49,7 @@ void reset_dist(auto& d) {
 }
 
 /* minimum distance for a directed graph */
-__global__ void compute_grid_min_d_dir(MinimumData* m_ptr) {
+__global__ void compute_grid_min_d_dag(MinimumData* m_ptr) {
   MinimumData& m = *m_ptr;
   bt::unique_ptr<GridAsynchronousFixpointGPU, bt::global_allocator> fp_engine_ptr;
   auto g = cg::this_grid();
@@ -70,8 +66,7 @@ __global__ void compute_grid_min_d_dir(MinimumData* m_ptr) {
 
 static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, bool show) 
 {
-    const std::source_location& location = std::source_location::current();
-    cout << location.function_name() << endl;
+    cout << __func__ << endl;
 
     unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
     reset_dist(data->min_dist);
@@ -104,24 +99,18 @@ static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
 
 static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, int b, bool show) 
 {
-    const std::source_location& location = std::source_location::current();
-    cout << location.function_name() << endl;
+    cout << __func__ << endl;
 
     unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
     reset_dist(data->min_dist);
     data->iterations = 0;
 
     // on gpu, using a grid-parallel fixpoint algorithm.
-    cudaEvent_t start, stop;
-    cudaEventCreate(&start);
-    cudaEventCreate(&stop);
-    float elapsed_ms{0};
-
     int device = 0, maxShmemSz = 0, nProc = 0, maxBlocksPerSM = 0;
     cudaGetDevice(&device);
     cudaDeviceGetAttribute(&maxShmemSz, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
     cudaDeviceGetAttribute(&nProc, cudaDevAttrMultiProcessorCount, device);
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxBlocksPerSM, compute_grid_min_d_dir, TPB, 0);
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxBlocksPerSM, compute_grid_min_d_dag, TPB, 0);
     int blocks = std::min(b, maxBlocksPerSM * nProc);
     cout << "\t" << blocks <<  " blocks (max=" << maxBlocksPerSM  << "*" << nProc << "=" << maxBlocksPerSM * nProc << ")";
     cout << " with cooperative_groups";
@@ -132,16 +121,11 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
     auto pdata = data.get();
     void *args[] = { &pdata };
     auto gpu_start = steady_clock::now();
-    cudaEventRecord(start, 0);
-    CUDAEX( cudaLaunchCooperativeKernel(compute_grid_min_d_dir, dimGrid, dimBlock, args) );
-    CUDAEX( cudaDeviceSynchronize() );
-    cudaEventRecord(stop, 0);
 
-    cudaEventSynchronize(stop);
+    CUDAEX( cudaLaunchCooperativeKernel(compute_grid_min_d_dag, dimGrid, dimBlock, args) );
+    CUDAEX( cudaDeviceSynchronize() );
+
     auto gpu_stop = steady_clock::now();
-    cudaEventElapsedTime(&elapsed_ms, start, stop);
-    cudaEventDestroy(start);
-    cudaEventDestroy(stop);
 
     if (show) {
         cout << "\tminimum distances: ";
@@ -152,15 +136,13 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
         }
         cout << endl;
     }
-    cout << "\titerations: " << data->iterations;
-    cout << "\telapsed (cuda): " << elapsed_ms << "ms\n";
+    cout << "\titerations: " << data->iterations << endl;
     cout << "\telapsed (host): " << duration_cast<milliseconds>(gpu_stop - gpu_start).count() << "ms\n";
 }
 
 static void ref_bfs(Graph g, solution *psol, bool show) 
 {
-    const std::source_location& location = std::source_location::current();
-    cout << location.function_name() << endl;
+    cout << __func__ << endl;
 
     if (show) {
         cout << "\tgraph format: ";
@@ -178,9 +160,7 @@ static void ref_bfs(Graph g, solution *psol, bool show)
     }
 
     auto cpu_start = steady_clock::now();
-
     reference_bfs_top_down(g, psol);
-    
     auto cpu_stop = steady_clock::now();
 
     if (show) {
@@ -205,11 +185,12 @@ int main(int argc, char** argv)
     char *graph_file = argv[2];  // provided functions need c types
     bool show = (argc >= 4);  // anything will do
 
-    cout << "loading Stanford " << graph_file << "...\n";
+    cout << "loading Stanford " << graph_file << "... ";
     Graph g = load_graph_binary(graph_file);
     unsigned int vertices, edges;
     vertices = g->num_nodes;
     edges = g->num_edges;
+    cout << "read " << edges << " edges,"<<  vertices << " vertices\n";
 
      // Reference implementation (Stanford)
     solution sol;
@@ -230,7 +211,7 @@ int main(int argc, char** argv)
             ++e;
         }
     }
-    cout << "edges " << edges << ", vertices " << vertices << ", initialized." << endl;
+    cout << "graph data converted\n";
 
     if (show) {
         cout << "\tedges: ";
@@ -251,14 +232,16 @@ int main(int argc, char** argv)
 
     cpu_bfs(cpu_data, show);
 
+    bool correct{true};
     for (unsigned int i = 0; i < vertices; ++i) {
-        if (sol.distances[i] != -1 
-                && !cpu_data->min_dist[i].is_top()
-                && cpu_data->min_dist[i] != sol.distances[i]) {
-            cerr << "Ref-CPU distances mismatch!\n";
+        correct = ((sol.distances[i] == -1 && cpu_data->min_dist[i].is_top())
+                || (sol.distances[i] == 0 && cpu_data->min_dist[i].is_bot())
+                || cpu_data->min_dist[i] == sol.distances[i]);
+        if (!correct) {
             break;
         }
     }
+    cout << (correct ? "Ref-CPU match" : "error: Ref-CPU distances mismatch!") << endl;
     free(sol.distances);
 
     // Fixpoint GPU
@@ -267,11 +250,12 @@ int main(int argc, char** argv)
     gpu_bfs(gpu_data, blocks, show);
 
     for (unsigned int i=0; i < vertices; ++i) {
-        if (cpu_data->min_dist[i] != gpu_data->min_dist[i]) {
-            cerr << "CPU-GPU distances mismatch!\n";
+        correct = cpu_data->min_dist[i] == gpu_data->min_dist[i];
+        if (!correct) {
             break;
         }
     }
+    cout << (correct ? "GPU-CPU match" : "error: GPU-CPU distances mismatch!") << endl;
 
     return 0;
 }
