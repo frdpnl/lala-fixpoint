@@ -4,6 +4,7 @@
 #include <random>
 #include <iostream>
 #include <chrono>
+#include <locale>
 #include "battery/vector.hpp"
 #include "battery/allocator.hpp"
 #include "battery/unique_ptr.hpp"
@@ -181,6 +182,9 @@ int main(int argc, char** argv)
         cerr << "usage: " << argv[0] << " blocks graph-file [show-graph?]\n";
         return 1;
     }
+    std::locale cur_loc = cout.imbue(std::locale("en_US"));
+    //cout.imbue(cur_loc);
+
     unsigned int blocks{static_cast<unsigned int>(std::stoul(argv[1], nullptr, 10))};
     char *graph_file = argv[2];  // provided functions need c types
     bool show = (argc >= 4);  // anything will do
