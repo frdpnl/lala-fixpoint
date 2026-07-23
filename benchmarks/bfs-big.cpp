@@ -65,63 +65,38 @@ __global__ void compute_grid_min_d_dag(MinimumData* m_ptr) {
   g.sync();
 }
 
-static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, bool show) 
+static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, int blocks, bool prefetch, bool show) 
 {
     cout << __func__ << endl;
-
-    unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
-    reset_dist(data->min_dist);
-    data->iterations = 0;
-
-    auto cpu_start = steady_clock::now();
-    // on cpu, using a sequential fixpoint algorithm.
-    GaussSeidelIteration fp_engine;
-    data->iterations = fp_engine.fixpoint(
-          data->edge.size()/2,  /* /2: edges are pairs of vertices */
-          [&](int i) {  unsigned int left_ver = data->edge[2*i];
-                        unsigned int right_ver = data->edge[2*i+1];
-                        return (data->min_dist[left_ver].is_top() ? false : data->min_dist[right_ver].meet(1 + data->min_dist[left_ver]));
-                     }
-    );
-    auto cpu_stop = steady_clock::now();
-
-    if (show) {
-        cout << "\tminimum distances: ";
-        for (size_t i = 0; i < vertices; ++i) {
-            if (!data->min_dist[i].is_top()) {
-                cout << "d[" << i << "]=" << data->min_dist[i] << " ";
-            }
-        }
-        cout << endl;
-    }
-    cout << "\titerations: " << data->iterations << endl;
-    cout << "\telapsed: " << duration_cast<milliseconds>(cpu_stop - cpu_start).count() << "ms\n";
-}
-
-static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, int b, bool show) 
-{
-    cout << __func__ << endl;
-
-    unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
-    reset_dist(data->min_dist);
-    data->iterations = 0;
 
     // on gpu, using a grid-parallel fixpoint algorithm.
-    int device = 0, maxShmemSz = 0, nProc = 0, maxBlocksPerSM = 0;
+    int device = 0, maxShmemSz = 0, maxBlocksPerSM = 0;
     cudaGetDevice(&device);
+    cudaDeviceProp deviceProp;
+    cudaGetDeviceProperties(&deviceProp, device);
     cudaDeviceGetAttribute(&maxShmemSz, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
-    cudaDeviceGetAttribute(&nProc, cudaDevAttrMultiProcessorCount, device);
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&maxBlocksPerSM, compute_grid_min_d_dag, TPB, 0);
-    int blocks = std::min(b, maxBlocksPerSM * nProc);
-    cout << "\t" << blocks <<  " blocks (max=" << maxBlocksPerSM  << "*" << nProc << "=" << maxBlocksPerSM * nProc << ")";
-    cout << " with cooperative_groups";
-    cout << " shared mem max=" << maxShmemSz/1024 << " kib" << endl;
+    cout << "\t" << blocks <<  " blocks (max " << maxBlocksPerSM  << " block/SM *" << deviceProp.multiProcessorCount << " SM";
+    cout << " is " << maxBlocksPerSM * deviceProp.multiProcessorCount << ")";
+    cout << " with cooperative_groups, ";
+    cout << "shared mem max " << maxShmemSz/1024 << " kiB, ";
+    cout << "concurrent access is " << deviceProp.concurrentManagedAccess << ".\n";
 
-    dim3 dimBlock(TPB, 1, 1);
-    dim3 dimGrid(blocks, 1, 1);  
+    auto gpu_start = steady_clock::now();
+
+    unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
+    reset_dist(data->min_dist);
+    data->iterations = 0;
+
+    if (prefetch) {
+        CUDAEX( cudaMemPrefetchAsync(data->edge.data(), data->edge.size()*sizeof(data->edge[0]), device) );
+        CUDAEX( cudaMemPrefetchAsync(data->min_dist.data(), data->min_dist.size()*sizeof(data->min_dist[0]), device) );
+    }
+
     auto pdata = data.get();
     void *args[] = { &pdata };
-    auto gpu_start = steady_clock::now();
+    dim3 dimGrid(blocks, 1, 1); 
+    dim3 dimBlock(TPB, 1, 1);
 
     CUDAEX( cudaLaunchCooperativeKernel(compute_grid_min_d_dag, dimGrid, dimBlock, args) );
     CUDAEX( cudaDeviceSynchronize() );
@@ -176,25 +151,60 @@ static void ref_bfs(Graph g, solution *psol, bool show)
     cout << "\telapsed: " << duration_cast<milliseconds>(cpu_stop - cpu_start).count() << "ms\n";
 }
 
+static void cpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& data, bool show) 
+{
+    cout << __func__ << endl;
+
+    auto cpu_start = steady_clock::now();
+    
+    unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
+    reset_dist(data->min_dist);
+    data->iterations = 0;
+
+    // on cpu, using a sequential fixpoint algorithm.
+    GaussSeidelIteration fp_engine;
+    data->iterations = fp_engine.fixpoint(
+          data->edge.size()/2,  /* /2: edges are pairs of vertices */
+          [&](int i) {  unsigned int left_ver = data->edge[2*i];
+                        unsigned int right_ver = data->edge[2*i+1];
+                        return (data->min_dist[left_ver].is_top() ? false : data->min_dist[right_ver].meet(1 + data->min_dist[left_ver]));
+                     }
+    );
+
+    auto cpu_stop = steady_clock::now();
+
+    if (show) {
+        cout << "\tminimum distances: ";
+        for (size_t i = 0; i < vertices; ++i) {
+            if (!data->min_dist[i].is_top()) {
+                cout << "d[" << i << "]=" << data->min_dist[i] << " ";
+            }
+        }
+        cout << endl;
+    }
+    cout << "\titerations: " << data->iterations << endl;
+    cout << "\telapsed: " << duration_cast<milliseconds>(cpu_stop - cpu_start).count() << "ms\n";
+}
+
 int main(int argc, char** argv) 
 {
     if (argc < 3) {
-        cerr << "usage: " << argv[0] << " blocks graph-file [show-graph?]\n";
+        cerr << "usage: " << argv[0] << " blocks graph-file [prefetch?] [show-graph?]\n";
         return 1;
     }
     std::locale cur_loc = cout.imbue(std::locale("en_US"));
-    //cout.imbue(cur_loc);
 
     unsigned int blocks{static_cast<unsigned int>(std::stoul(argv[1], nullptr, 10))};
     char *graph_file = argv[2];  // provided functions need c types
-    bool show = (argc >= 4);  // anything will do
+    bool prefetch = (argc >= 4);  // anything will do
+    bool show = (argc >= 5);  // anything will do
 
-    cout << "loading Stanford " << graph_file << "... ";
+    cout << "loading file " << graph_file << "... ";
     Graph g = load_graph_binary(graph_file);
     unsigned int vertices, edges;
     vertices = g->num_nodes;
     edges = g->num_edges;
-    cout << "read " << edges << " edges,"<<  vertices << " vertices\n";
+    cout << "read " << edges << " edges, "<<  vertices << " vertices.\n";
 
      // Reference implementation (Stanford)
     solution sol;
@@ -215,7 +225,6 @@ int main(int argc, char** argv)
             ++e;
         }
     }
-    cout << "graph data converted\n";
 
     if (show) {
         cout << "\tedges: ";
@@ -245,13 +254,13 @@ int main(int argc, char** argv)
             break;
         }
     }
-    cout << (correct ? "Ref-CPU match" : "error: Ref-CPU distances mismatch!") << endl;
+    cout << (correct ? "Ref == CPU" : "error! Ref <> CPU") << " distances\n";
     free(sol.distances);
 
     // Fixpoint GPU
     auto gpu_data = bt::make_unique<MinimumData, bt::managed_allocator>(vertices, edges);
     gpu_data->edge = cpu_data->edge;
-    gpu_bfs(gpu_data, blocks, show);
+    gpu_bfs(gpu_data, blocks, prefetch, show);
 
     for (unsigned int i=0; i < vertices; ++i) {
         correct = cpu_data->min_dist[i] == gpu_data->min_dist[i];
@@ -259,7 +268,7 @@ int main(int argc, char** argv)
             break;
         }
     }
-    cout << (correct ? "GPU-CPU match" : "error: GPU-CPU distances mismatch!") << endl;
+    cout << (correct ? "GPU == CPU" : "error! GPU <> CPU") << " distances\n";
 
     return 0;
 }

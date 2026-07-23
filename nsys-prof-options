@@ -1,0 +1,1 @@
+--output=profile_bfs-big.release --trace=cuda,nvtx,osrt,openmp --gpu-metrics-frequency=100 --gpu-metrics-devices=all --gpu-metrics-set=ga100 --cuda-memory-usage=true --cuda-um-gpu-page-faults=true --force-overwrite=true --stats=true 
