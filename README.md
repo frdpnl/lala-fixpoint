@@ -10,10 +10,11 @@ We want to push this model and see how many standard algorithms we can reimpleme
 - [x] Import and clean fixpoint algorithms from lala-core.
 - [x] Algorithm: finding the minimum in a sequence.
 - [x] Improve minimum algorithm to support computation over a grid.
-- [ ] Improve minimum algorithm to support computation over a multi-grid.
+- [x] Improve minimum algorithm to support computation over a multi-grid.
 - [ ] Algorithm: search an element in an unsorted list.
 - [ ] Algorithm: union-find.
-- [ ] Algorithm: breadth-first search algorithm.
+- [x] Algorithm: breadth-first search algorithm.
+- [x] Test: breadth-first search algorithm on Stanford instances.
 - [ ] Algorithm: all-shortest paths algorithm (e.g. Floyd-Warshall).
 - [ ] Combinatorial algorithm: [stable marriage problem](https://arxiv.org/pdf/2208.01370), redundant with Turbo?
 - [ ] Combinatorial algorithm: [min-cut problems](https://arxiv.org/pdf/2512.18141), redundant with Turbo?
@@ -51,5 +52,5 @@ GPU Minimum with 1 block
 GPU Minimum on 2 blocks (max: 8 * 108 = 864) with cooperative_groups shared mem max: 163 kiB
   initially: ∞
   minimum: -999999914  iterations: 6  elapsed: 191.321 ms
-``
+```
 

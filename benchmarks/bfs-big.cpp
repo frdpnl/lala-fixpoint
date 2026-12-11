@@ -85,6 +85,7 @@ static void gpu_bfs(const bt::unique_ptr<MinimumData, bt::managed_allocator>& da
     auto gpu_start = steady_clock::now();
 
     unsigned int vertices{static_cast<unsigned int>(data->min_dist.size())};
+    // TODO move to kernel, but then prefetch before!
     reset_dist(data->min_dist);
     data->iterations = 0;
 
